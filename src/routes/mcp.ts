@@ -368,7 +368,7 @@ const TOOLS: Record<string, Tool> = {
         reading_seconds_today: overview.today_seconds,
         reading_seconds_last_7_days: overview.week_seconds,
         reading_seconds_all_time: overview.seconds,
-        note: 'Pages are print pages from synced progress. Reading time comes only from readers that record it.',
+        note: 'Pages are print pages from synced progress. Reading time comes only from readers that record it. Finished books leave out CrossPaper newspaper editions, as the Stats page does, unless the user chose to count them.',
       };
     },
   },
