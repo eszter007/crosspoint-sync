@@ -275,6 +275,7 @@ describe('MCP endpoint', () => {
     const { token } = await newToken(app, alice.headers);
     const stats = (await call(app, token, 'get_reading_stats')).structuredContent;
     expect(stats.books_finished).toBe(1);
+    expect(stats.books_finished_this_year).toEqual(expect.any(Number));
     expect(stats.finished_books).toEqual([expect.objectContaining({ title: 'Shorefall', author: 'Robert Jackson Bennett' })]);
   });
 

@@ -341,7 +341,7 @@ const TOOLS: Record<string, Tool> = {
 
   get_reading_stats: {
     scope: 'mcp:stats:read',
-    description: 'Reading statistics for the last 7, 30 or 365 days: reading days, pages, the books finished (newest first), streaks (over the whole history) and reading time. CrossPaper newspaper editions are not counted as finished books.',
+    description: 'Reading statistics for the last 7, 30 or 365 days: reading days, pages, the books finished (newest first), books finished this calendar year, streaks (over the whole history) and reading time. CrossPaper newspaper editions are not counted as finished books.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -387,6 +387,7 @@ const TOOLS: Record<string, Tool> = {
         pages_read: inRange.reduce((sum, d) => sum + d.pages, 0),
         books_finished: finished.length,
         finished_books: finished,
+        books_finished_this_year: overview.finished_this_year,
         pages_per_day: inRange.map((d) => ({ day: d.day, pages: d.pages })),
         current_streak_days: overview.current_streak,
         longest_streak_days: overview.longest_streak,
