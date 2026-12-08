@@ -191,6 +191,7 @@ describe('MCP endpoint', () => {
     const ambiguous = (await call(app, token, 'get_book', { book: 'Bennett' })).structuredContent;
     expect(ambiguous.found).toBe(false);
     expect(ambiguous.candidates).toHaveLength(2);
+    expect(ambiguous.candidates[0]).toHaveProperty('filename');
 
     const book = (await call(app, token, 'get_book', { book: 'foundryside' })).structuredContent;
     expect(book).toMatchObject({ found: true, book: { title: 'Foundryside', author: 'Robert Jackson Bennett', percent: 42 } });

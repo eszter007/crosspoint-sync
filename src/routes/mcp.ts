@@ -94,8 +94,9 @@ function bookSummary(b: ProgressItem) {
     author: b.author,
     status: b.status,
     percent: b.percentage == null ? null : Math.round(b.percentage * 1000) / 10,
-    page: b.page,
-    pages: b.pages,
+    // The reader's page within the current chapter, not within the book.
+    page_in_chapter: b.page,
+    chapter_pages: b.pages,
     last_read_at: iso(b.timestamp),
     device: b.device,
   };
@@ -226,7 +227,8 @@ const TOOLS: Record<string, Tool> = {
         return {
           found: false,
           message: 'Several books match. Ask again with the exact title, or with the document id of one candidate.',
-          candidates: matches.slice(0, 10).map(bookSummary),
+          // The file name tells apart editions with the same title and author.
+          candidates: matches.slice(0, 10).map((m) => ({ ...bookSummary(m), filename: m.filename })),
           more_candidates: Math.max(0, matches.length - 10),
         };
       }
