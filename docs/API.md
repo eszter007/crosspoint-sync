@@ -1118,7 +1118,7 @@ At most 20 active tokens per account. Changing the password revokes every token.
 | `get_currently_reading` | `mcp:books:read` | Books with status `reading`, last read first. `limit` defaults to 5, at most 20. |
 | `get_book` | `mcp:books:read` | One book by title, author or document id, with description, progress and reading history. Several matches return `candidates` instead. |
 | `search_highlights` | `mcp:highlights:read` | Highlights matching `query` (text, note or chapter), in one `book` or all. Newest first. Pages with `limit` and `offset`. Searches the newest 5000 highlights; `searched_newest_only` is set when there are more. |
-| `get_reading_stats` | `mcp:stats:read` | For `range` `7d`, `30d` (default) or `365d`: reading days, pages, finished books, pages per day, streaks and reading time. |
+| `get_reading_stats` | `mcp:stats:read` | For `range` `7d`, `30d` (default) or `365d`: reading days, pages, finished books (count and list, without CrossPaper editions), pages per day, streaks and reading time. |
 
 A tool called without its scope returns an error that names the scope. The tools call the
 `/api/v1` routes above as the token's user, so they only ever see that user's data. The server

@@ -315,7 +315,7 @@ const TOOLS: Record<string, Tool> = {
 
   get_reading_stats: {
     scope: 'mcp:stats:read',
-    description: 'Reading statistics for the last 7, 30 or 365 days: reading days, pages, finished books, streaks and reading time.',
+    description: 'Reading statistics for the last 7, 30 or 365 days: reading days, pages, the books finished (newest first), streaks and reading time. CrossPaper newspaper editions are not counted as finished books.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -346,15 +346,22 @@ const TOOLS: Record<string, Tool> = {
       for (let n = 0; n < days; n++) if ((bits[n >> 3] ?? 0) & (1 << (n & 7))) readingDays++;
       const inRange = ((activity.days ?? []) as { day: string; pages: number }[]).filter((d) => d.day >= from);
       const fromSeconds = Date.parse(`${from}T00:00:00Z`) / 1000 + tz * 60;
+      const byDocument = new Map(all.map((b) => [b.document, b]));
       const finished = ((activity.books ?? []) as { document: string; finished_at: number | null }[])
-        .filter((b) => b.finished_at && b.finished_at >= fromSeconds && !excluded.has(b.document)).length;
+        .filter((b) => b.finished_at && b.finished_at >= fromSeconds && !excluded.has(b.document))
+        .sort((a, b) => b.finished_at! - a.finished_at!)
+        .map((b) => {
+          const book = byDocument.get(b.document);
+          return { title: book ? titleOf(book) : null, author: book?.author ?? null, finished_at: iso(b.finished_at) };
+        });
       return {
         range,
         from,
         to: dayString(anchor),
         reading_days: readingDays,
         pages_read: inRange.reduce((sum, d) => sum + d.pages, 0),
-        books_finished: finished,
+        books_finished: finished.length,
+        finished_books: finished,
         pages_per_day: inRange.map((d) => ({ day: d.day, pages: d.pages })),
         current_streak_days: overview.current_streak,
         longest_streak_days: overview.longest_streak,

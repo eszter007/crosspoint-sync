@@ -232,7 +232,9 @@ describe('MCP endpoint', () => {
     const { app, alice } = await setup();
     await addBook(app, alice.headers, 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 'CrossPaper Dec 7 2026', 'CrossPaper', 1);
     const { token } = await newToken(app, alice.headers);
-    expect((await call(app, token, 'get_reading_stats')).structuredContent.books_finished).toBe(1);
+    const stats = (await call(app, token, 'get_reading_stats')).structuredContent;
+    expect(stats.books_finished).toBe(1);
+    expect(stats.finished_books).toEqual([expect.objectContaining({ title: 'Shorefall', author: 'Robert Jackson Bennett' })]);
   });
 
   it('makes tokens only from a JSON request', async () => {
