@@ -140,6 +140,8 @@ export function sessionOrKeyAuth(db: DB): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     c.header('Cache-Control', 'no-store');
     if (c.env?.mcpUser) {
+      // MCP tools only read.
+      if (c.req.method !== 'GET') return c.body(null, 405);
       c.set('user', c.env.mcpUser);
       return next();
     }

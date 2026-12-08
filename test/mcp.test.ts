@@ -126,6 +126,47 @@ describe('MCP endpoint', () => {
     expect((await rpc(app, token, 'ping')).status).toBe(401);
   });
 
+  it('lists only the tools the token may call', async () => {
+    const { app, alice } = await setup();
+    const { token } = await newToken(app, alice.headers, ['mcp:stats:read']);
+    const { result } = await (await rpc(app, token, 'tools/list')).json();
+    expect(result.tools.map((t: { name: string }) => t.name)).toEqual(['get_reading_stats']);
+  });
+
+  it('accepts an IANA time zone and refuses an unknown one', async () => {
+    const { app, alice } = await setup();
+    const { token } = await newToken(app, alice.headers);
+    expect((await call(app, token, 'get_reading_stats', { time_zone: 'Europe/Berlin' })).isError).toBeUndefined();
+    const bad = await call(app, token, 'get_book', { book: 'Foundryside', time_zone: 'Mars/Olympus' });
+    expect(bad.isError).toBe(true);
+    expect(bad.structuredContent.error).toContain('Mars/Olympus');
+  });
+
+  it('revokes tokens when the sync account is unlinked from its master account', async () => {
+    const { app, db, alice } = await setup();
+    const { token } = await newToken(app, alice.headers);
+    const user = db.prepare('SELECT id FROM users WHERE username = ?').get(alice.username) as { id: number };
+    db.prepare("INSERT INTO accounts (handle, token_hash, created_at) VALUES ('masterx', 'x', 0)").run();
+    const acc = db.prepare("SELECT id FROM accounts WHERE handle = 'masterx'").get() as { id: number };
+    db.prepare('UPDATE users SET account_id = ? WHERE id = ?').run(acc.id, user.id);
+    const { signSession, SESSION_COOKIE } = await import('../src/auth/session.js');
+    const res = await app.request('/account/kosync', { method: 'DELETE', headers: { cookie: `${SESSION_COOKIE}=${signSession(acc.id)}` } });
+    expect(res.status).toBe(200);
+    expect((await rpc(app, token, 'ping')).status).toBe(401);
+  });
+
+  it('answers JSON-RPC edge cases the way the protocol asks', async () => {
+    const { app, alice } = await setup();
+    const { token } = await newToken(app, alice.headers);
+    const send = (body: unknown) => app.request('/mcp', {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    expect((await send({ jsonrpc: '2.0', id: 7, result: {} })).status).toBe(202);
+    expect((await send({ jsonrpc: '2.0', id: { x: 1 }, method: 'ping' })).status).toBe(400);
+    const none = await rpc(app, null, 'ping');
+    expect(none.headers.get('www-authenticate')).not.toContain('invalid_token');
+  });
+
   it('answers initialize and lists five read-only tools', async () => {
     const { app, alice } = await setup();
     const { token } = await newToken(app, alice.headers);
@@ -266,14 +307,19 @@ describe('MCP endpoint', () => {
       body: JSON.stringify({ document: 'cccccccccccccccccccccccccccccccc', progress: '/p', percentage: 0.3, device: 'CrossPoint', device_id: 'DEV1', timestamp: 1580000000 }),
     });
     expect(old.status).toBe(200);
+    await app.request('/api/v1/documents', {
+      method: 'PUT', headers: alice.headers, body: JSON.stringify({ items: [{ document: 'cccccccccccccccccccccccccccccccc', title: 'Idle Book' }] }),
+    });
     const { token } = await newToken(app, alice.headers);
-    const snapshot = () => JSON.stringify(['documents', 'progress', 'progress_log', 'clippings'].map((t) => db.prepare(`SELECT * FROM ${t}`).all()));
+    // Every table but the token's own last_used_at.
+    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('mcp_tokens', 'sqlite_sequence')").all() as { name: string }[]).map((t) => t.name);
+    const snapshot = () => JSON.stringify(tables.map((t) => db.prepare(`SELECT * FROM "${t}"`).all()));
     const before = snapshot();
     for (const name of ['list_books', 'get_currently_reading', 'search_highlights', 'get_reading_stats']) await call(app, token, name);
     await call(app, token, 'get_book', { book: 'Foundryside' });
     expect(snapshot()).toBe(before);
-    const idle = (await call(app, token, 'list_books', { query: 'cccc' })).structuredContent.books;
-    expect(idle.map((b: { status: string }) => b.status)).not.toContain('paused');
+    const idle = (await call(app, token, 'list_books', { query: 'Idle Book' })).structuredContent.books;
+    expect(idle).toEqual([expect.objectContaining({ title: 'Idle Book', status: 'reading' })]);
   });
 
   it('logs no highlight text or token', async () => {

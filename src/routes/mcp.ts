@@ -22,7 +22,7 @@ const CLIPPINGS_CAP = 5000;
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
-/** A new password ends every MCP token, so one made with a leaked sync key stops working. */
+/** Ends every MCP token of a sync account: on a new password, and when its master account changes. */
 export function revokeMcpTokens(db: DB, userId: number): void {
   db.prepare('UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(nowSeconds(), userId);
 }
@@ -79,7 +79,7 @@ interface ProgressItem {
   document: string; title: string | null; author: string | null; filename: string | null;
   status: string; percentage: number | null; page: number | null; pages: number | null;
   timestamp: number; device: string | null; page_count: number | null; genres: string[];
-  series: string | null; series_position: number | null; release_year: number | null; rating: number | null;
+  series: string | null; series_position: number | null; release_year: number | null; rating: number | null; user_rating: number | null;
   aliases: string[];
 }
 
@@ -107,7 +107,7 @@ async function* books(api: Api, cursor?: string): AsyncGenerator<ProgressItem> {
   let next: string | null | undefined = cursor;
   do {
     const page = await api(`/progress?limit=500&include_history=1${next ? `&cursor=${encodeURIComponent(next)}` : ''}`);
-    if (!page) throw new ToolError('Invalid cursor.');
+    if (!page) throw new ToolError(cursor ? 'Invalid cursor.' : 'The library could not be read.');
     for (const item of page.items as ProgressItem[]) yield item;
     next = page.next as string | null;
   } while (next);
@@ -133,6 +133,26 @@ function findBooks(all: ProgressItem[], query: string): ProgressItem[] {
 }
 
 class ToolError extends Error {}
+
+const TIME_ZONE = {
+  type: 'string',
+  description: 'The user\'s IANA time zone, e.g. "Europe/Berlin". Decides where a day starts. Without it, days are counted in UTC.',
+};
+
+/** Minutes behind UTC now, as the API's `tz` takes it (JavaScript getTimezoneOffset() sign). */
+function tzOffset(args: Json): number {
+  const name = str(args, 'time_zone', 64);
+  if (!name) return 0;
+  let label: string | undefined;
+  try {
+    label = new Intl.DateTimeFormat('en-US', { timeZone: name, timeZoneName: 'longOffset' })
+      .formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value;
+  } catch {
+    throw new ToolError(`Unknown time zone "${name}". Use an IANA name such as "Europe/Berlin".`);
+  }
+  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(label ?? '');
+  return m ? (m[1] === '+' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 0;
+}
 
 const str = (args: Json, key: string, max = 200): string | undefined => {
   const v = args[key];
@@ -161,7 +181,7 @@ const TOOLS: Record<string, Tool> = {
     inputSchema: {
       type: 'object',
       properties: {
-        status: { type: 'string', enum: STATUSES },
+        status: { type: 'string', enum: STATUSES, description: 'dnf means did not finish' },
         query: { type: 'string', description: 'Text in the title or author' },
         limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
         cursor: { type: 'string' },
@@ -188,7 +208,7 @@ const TOOLS: Record<string, Tool> = {
 
   get_currently_reading: {
     scope: 'mcp:books:read',
-    description: 'The books being read now (status "reading"), most recently read first, with progress.',
+    description: 'The books being read now (status "reading"), most recently read first, with progress. When more is true, list_books with status "reading" has the rest.',
     inputSchema: {
       type: 'object',
       properties: { limit: { type: 'integer', minimum: 1, maximum: 20, default: 5 } },
@@ -197,11 +217,14 @@ const TOOLS: Record<string, Tool> = {
     run: async (api, args) => {
       const limit = int(args, 'limit', 5, 1, 20);
       const found: ProgressItem[] = [];
+      let more = false;
       for await (const b of books(api)) {
-        if (b.status === 'reading') found.push(b);
-        if (found.length === limit) break;
+        if (b.status !== 'reading') continue;
+        if (found.length === limit) { more = true; break; }
+        found.push(b);
       }
-      return { books: found.map(bookSummary) };
+      // list_books with status "reading" pages through the rest.
+      return { books: found.map(bookSummary), more };
     },
   },
 
@@ -212,7 +235,7 @@ const TOOLS: Record<string, Tool> = {
       type: 'object',
       properties: {
         book: { type: 'string', description: 'Title, author or document id' },
-        tz_offset_minutes: { type: 'integer', minimum: -840, maximum: 840, description: "The user's UTC offset in minutes as JavaScript getTimezoneOffset() gives it, e.g. -60 for Berlin in winter. Decides where a day starts. Pass it whenever the user's time zone is known; without it days are counted in UTC." },
+        time_zone: TIME_ZONE,
       },
       required: ['book'],
       additionalProperties: false,
@@ -220,7 +243,7 @@ const TOOLS: Record<string, Tool> = {
     run: async (api, args) => {
       const query = str(args, 'book');
       if (!query) throw new ToolError('book is required.');
-      const tz = int(args, 'tz_offset_minutes', 0, -840, 840);
+      const tz = tzOffset(args);
       const matches = findBooks(await library(api), query);
       if (matches.length === 0) return { found: false, message: `No book matches "${query}".` };
       if (matches.length > 1) {
@@ -248,12 +271,13 @@ const TOOLS: Record<string, Tool> = {
           series: b.series,
           series_position: b.series_position,
           release_year: b.release_year,
-          rating: b.rating,
+          community_rating: b.rating, // Hardcover's average, not the user's
+          user_rating: b.user_rating,
           started_at: iso(activity?.started_at as number | undefined),
           finished_at: iso(activity?.finished_at as number | undefined),
           pages_read: activity?.pages_read ?? null,
-          reading_days: (activity?.reading_days as unknown[] | undefined)?.length ?? 0,
-          reading_seconds: days.reduce((sum, d) => sum + (d.seconds ?? 0), 0),
+          reading_days: activity ? ((activity.reading_days as unknown[] | undefined)?.length ?? 0) : null,
+          reading_seconds: activity ? days.reduce((sum, d) => sum + (d.seconds ?? 0), 0) : null,
         },
       };
     },
@@ -315,12 +339,12 @@ const TOOLS: Record<string, Tool> = {
 
   get_reading_stats: {
     scope: 'mcp:stats:read',
-    description: 'Reading statistics for the last 7, 30 or 365 days: reading days, pages, the books finished (newest first), streaks and reading time. CrossPaper newspaper editions are not counted as finished books.',
+    description: 'Reading statistics for the last 7, 30 or 365 days: reading days, pages, the books finished (newest first), streaks (over the whole history) and reading time. CrossPaper newspaper editions are not counted as finished books.',
     inputSchema: {
       type: 'object',
       properties: {
         range: { type: 'string', enum: ['7d', '30d', '365d'], default: '30d' },
-        tz_offset_minutes: { type: 'integer', minimum: -840, maximum: 840, description: "The user's UTC offset in minutes as JavaScript getTimezoneOffset() gives it, e.g. -60 for Berlin in winter. Decides where a day starts. Pass it whenever the user's time zone is known; without it days are counted in UTC." },
+        time_zone: TIME_ZONE,
       },
       additionalProperties: false,
     },
@@ -328,7 +352,7 @@ const TOOLS: Record<string, Tool> = {
       const range = str(args, 'range') ?? '30d';
       const days = { '7d': 7, '30d': 30, '365d': 365 }[range];
       if (!days) throw new ToolError('range must be 7d, 30d or 365d.');
-      const tz = int(args, 'tz_offset_minutes', 0, -840, 840);
+      const tz = tzOffset(args);
       const [overview, activity, counts, all] = await Promise.all([
         api(`/stats/overview?days=${days}&tz=${tz}`),
         api(`/stats/activity?tz=${tz}`),
@@ -387,8 +411,8 @@ export function mcpRoutes(db: DB, v1: Hono<AppEnv>, version: string): Hono<AppEn
   );
   const touch = db.prepare('UPDATE mcp_tokens SET last_used_at = ? WHERE id = ?');
 
-  const unauthorized = (c: Context) => {
-    c.header('WWW-Authenticate', 'Bearer realm="crosspoint-sync", error="invalid_token"');
+  const unauthorized = (c: Context, sent: boolean) => {
+    c.header('WWW-Authenticate', `Bearer realm="crosspoint-sync"${sent ? ', error="invalid_token"' : ''}`);
     return c.json({ error: 'invalid_token', message: 'Send a CrossPoint Sync MCP token as Authorization: Bearer <token>.' }, 401);
   };
 
@@ -401,7 +425,7 @@ export function mcpRoutes(db: DB, v1: Hono<AppEnv>, version: string): Hono<AppEn
     const token = bearer
       ? (findToken.get(sha256(bearer)) as { id: number; scopes: string; last_used_at: number | null; user_id: number; username: string } | undefined)
       : undefined;
-    if (!token) return unauthorized(c);
+    if (!token) return unauthorized(c, !!bearer);
     const now = nowSeconds();
     if (!token.last_used_at || now - token.last_used_at >= 60) touch.run(now, token.id);
     const user: AuthedUser = { id: token.user_id, username: token.username };
@@ -410,10 +434,12 @@ export function mcpRoutes(db: DB, v1: Hono<AppEnv>, version: string): Hono<AppEn
 
     let msg: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: Json };
     try { msg = await c.req.json(); } catch { return c.json(rpcError(null, -32700, 'Parse error'), 400); }
-    if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0') {
       return c.json(rpcError(null, -32600, 'Invalid request'), 400);
     }
-    if (msg.id === undefined) return c.body(null, 202); // a notification, e.g. notifications/initialized
+    // A notification (e.g. notifications/initialized) or a response to the client's side: nothing to answer.
+    if (msg.id === undefined || typeof msg.method !== 'string') return c.body(null, 202);
+    if (typeof msg.id !== 'string' && typeof msg.id !== 'number') return c.json(rpcError(null, -32600, 'Invalid request'), 400);
     const id = msg.id as string | number;
     const params = (msg.params ?? {}) as Json;
 
@@ -431,8 +457,9 @@ export function mcpRoutes(db: DB, v1: Hono<AppEnv>, version: string): Hono<AppEn
         return c.json(rpcResult(id, {}));
       case 'tools/list':
         return c.json(rpcResult(id, {
-          tools: Object.entries(TOOLS).map(([name, t]) => ({
-            name, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: true },
+          // Only the tools this token may call.
+          tools: Object.entries(TOOLS).filter(([, t]) => scopes.has(t.scope)).map(([name, t]) => ({
+            name, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: true, openWorldHint: false },
           })),
         }));
       case 'tools/call': {

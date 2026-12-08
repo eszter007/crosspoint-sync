@@ -220,6 +220,7 @@ export function authRoutes(db: DB, config: Config): Hono<AppEnv> {
     if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(session.uid)) {
       return c.json({ error: 'Not signed in' }, 401);
     }
+    for (const u of db.prepare('SELECT id FROM users WHERE account_id = ?').all(session.uid) as { id: number }[]) revokeMcpTokens(db, u.id);
     return c.json({ token: issueMasterToken(db, session.uid) });
   });
 

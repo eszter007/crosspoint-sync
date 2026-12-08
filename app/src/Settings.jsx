@@ -1317,7 +1317,12 @@ function McpTokens({ session, sub, note }) {
     if (e.status === 404) setItems(null)
     else notify({ error: true, title: "Couldn't load tokens", detail: e.message })
   })
-  useEffect(() => { load() }, [session]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // A new session (other account or new password) shows nothing from the old one.
+    setCreated(null)
+    setRevoking(null)
+    load()
+  }, [session]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!items) return null
   const run = async (work) => {
     setBusy(true)

@@ -152,6 +152,7 @@ export function accountRoutes(db: DB, config: Config): Hono<AppEnv> {
     // left empty, is removed along with its token.
     db.prepare('UPDATE users SET account_id = ? WHERE id = ?').run(account.id, row.id);
     if (row.account_id && row.account_id !== account.id) {
+      revokeMcpTokens(db, row.id);
       db.prepare('DELETE FROM accounts WHERE id = ?').run(row.account_id);
     }
     return c.json({ linked: true, username });
@@ -160,6 +161,8 @@ export function accountRoutes(db: DB, config: Config): Hono<AppEnv> {
   // Detach the kosync account (data stays; it just becomes an orphan again).
   app.delete('/kosync', (c) => {
     const account = c.get('account');
+    const linked = db.prepare('SELECT id FROM users WHERE account_id = ?').get(account.id) as { id: number } | undefined;
+    if (linked) revokeMcpTokens(db, linked.id);
     db.prepare('UPDATE users SET account_id = NULL WHERE account_id = ?').run(account.id);
     return c.json({ linked: false });
   });
