@@ -116,6 +116,16 @@ describe('MCP endpoint', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM mcp_tokens').get()).toEqual({ n: 0 });
   });
 
+  it('revokes every token when the password changes', async () => {
+    const { app, alice } = await setup();
+    const { token } = await newToken(app, alice.headers);
+    const res = await app.request('/api/v1/account/password', {
+      method: 'POST', headers: alice.headers, body: JSON.stringify({ key: 'f'.repeat(32) }),
+    });
+    expect(res.status).toBe(200);
+    expect((await rpc(app, token, 'ping')).status).toBe(401);
+  });
+
   it('answers initialize and lists five read-only tools', async () => {
     const { app, alice } = await setup();
     const { token } = await newToken(app, alice.headers);

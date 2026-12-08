@@ -10,6 +10,7 @@ import { SESSION_COOKIE } from '../auth/session.js';
 import { nowSeconds } from '../models/sync.js';
 import { USERNAME_RE } from './kosync.js';
 import { revocations, revokeSoon } from '../connectors/revoke.js';
+import { revokeMcpTokens } from './mcp.js';
 
 /** Permanently delete a kosync user's reading data, and (unless keepUser) the user. */
 export function deleteKosyncUserData(db: DB, userId: number, username: string, { keepUser = false } = {}): void {
@@ -205,6 +206,7 @@ export function accountRoutes(db: DB, config: Config): Hono<AppEnv> {
       return c.json({ error: 'Invalid password' }, 400);
     }
     db.prepare('UPDATE users SET key_hash = ? WHERE id = ?').run(hashKey(md5(password)), row.id);
+    revokeMcpTokens(db, row.id);
     invalidateAuthCache(row.username);
     return c.json({ username: row.username });
   });

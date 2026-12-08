@@ -12,6 +12,7 @@ import { goalTarget, goalYear, goalTimezone, readingGoals } from '../../models/r
 import { includeCrossPaperFinished, setIncludeCrossPaperFinished } from '../../models/crosspaper-counts.js';
 import { claimMasterAccount, issueMasterToken } from '../auth.js';
 import { decryptSecret } from '../../crypto/secrets.js';
+import { revokeMcpTokens } from '../mcp.js';
 
 /**
  * The signed-in sync account, for the app (which signs in with the sync
@@ -130,6 +131,7 @@ export function meRoutes(db: DB): Hono<AppEnv> {
       return c.json({ code: 2003, message: 'Send the new password as its MD5 (key)' }, 400);
     }
     db.prepare('UPDATE users SET key_hash = ? WHERE id = ?').run(hashKey(key.toLowerCase()), user.id);
+    revokeMcpTokens(db, user.id);
     invalidateAuthCache(user.username);
     return c.json({ username: user.username });
   });

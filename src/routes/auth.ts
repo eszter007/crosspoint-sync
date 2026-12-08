@@ -15,6 +15,7 @@ import {
 import { nowSeconds } from '../models/sync.js';
 import { USERNAME_RE } from './kosync.js';
 import { encryptSecret, secretsEnabled } from '../crypto/secrets.js';
+import { revokeMcpTokens } from './mcp.js';
 
 /**
  * Master ("general login") accounts. This is the website identity, kept separate
@@ -165,6 +166,7 @@ export function authRoutes(db: DB, config: Config): Hono<AppEnv> {
       .get(accountId) as { id: number; username: string } | undefined;
     if (!user) return c.json({ error: 'No sync account is linked to this token' }, 404);
     db.prepare('UPDATE users SET key_hash = ? WHERE id = ?').run(hashKey(key.toLowerCase()), user.id);
+    revokeMcpTokens(db, user.id);
     invalidateAuthCache(user.username);
     return c.json({ username: user.username });
   });

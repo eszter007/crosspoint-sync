@@ -22,6 +22,11 @@ const CLIPPINGS_CAP = 5000;
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
+/** A new password ends every MCP token, so one made with a leaked sync key stops working. */
+export function revokeMcpTokens(db: DB, userId: number): void {
+  db.prepare('UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(nowSeconds(), userId);
+}
+
 /** Create, list and revoke personal MCP tokens. Mounted under /api/v1. */
 export function mcpTokenRoutes(db: DB): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
