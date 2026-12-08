@@ -1097,14 +1097,15 @@ stats, the books being read and the finished ones, embeddable in an iframe. 404 
 Off unless the server sets `MCP_ENABLED=true`. When it is off, `/mcp` and `/api/v1/mcp/tokens` don't exist.
 
 `POST /mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server over Streamable HTTP.
-It takes one JSON-RPC message per request and always answers with JSON (no event stream, no session).
+It takes one JSON-RPC message per request and answers with JSON (no event stream, no session).
+A notification such as `notifications/initialized` gets an empty `202`.
 It supports `initialize`, `ping`, `tools/list` and `tools/call`. Send the token as
 `Authorization: Bearer <token>`. The sync key (`x-auth-key`) is not accepted, and a missing or
 revoked token gets `401`.
 
 Tokens:
 
-- `POST /api/v1/mcp/tokens` with `{"name": "Muse", "scopes": [...]}` makes one. `scopes` defaults to
+- `POST /api/v1/mcp/tokens` (JSON body only) with `{"name": "Muse", "scopes": [...]}` makes one. `scopes` defaults to
   all three. The answer holds `token`, which is shown only this once. The server keeps only its SHA-256.
 - `GET /api/v1/mcp/tokens` lists active tokens with `name`, `scopes`, `created_at` and `last_used_at`.
 - `DELETE /api/v1/mcp/tokens/{id}` revokes one. Calls with it fail straight away.
@@ -1114,9 +1115,9 @@ At most 20 active tokens per account. Deleting the account deletes its tokens; c
 | Tool | Scope | What it returns |
 |------|-------|-----------------|
 | `list_books` | `mcp:books:read` | Books with progress, last read first. Filters: `status` (`reading`, `paused`, `finished`, `dnf`), `query` (title or author). Pages with `limit` (max 50) and `cursor`. |
-| `get_currently_reading` | `mcp:books:read` | Books with status `reading`, last read first. |
+| `get_currently_reading` | `mcp:books:read` | Books with status `reading`, last read first. `limit` defaults to 5, at most 20. |
 | `get_book` | `mcp:books:read` | One book by title, author or document id, with description, progress and reading history. Several matches return `candidates` instead. |
-| `search_highlights` | `mcp:highlights:read` | Highlights matching `query` (text, note or chapter), in one `book` or all. Newest first. Pages with `limit` and `offset`. |
+| `search_highlights` | `mcp:highlights:read` | Highlights matching `query` (text, note or chapter), in one `book` or all. Newest first. Pages with `limit` and `offset`. Searches the newest 5000 highlights; `searched_newest_only` is set when there are more. |
 | `get_reading_stats` | `mcp:stats:read` | For `range` `7d`, `30d` (default) or `365d`: reading days, pages, finished books, pages per day, streaks and reading time. |
 
 A tool called without its scope returns an error that names the scope. The tools call the

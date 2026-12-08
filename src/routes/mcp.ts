@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { DB } from '../db/db.js';
 import type { AppEnv, AuthedUser } from '../auth/middleware.js';
 import { nowSeconds } from '../models/sync.js';
+import { isCrossPaperEdition } from '../models/crosspaper-counts.js';
 
 /**
  * A read-only Model Context Protocol server (Streamable HTTP, JSON responses only) and the
@@ -17,6 +18,7 @@ type Scope = (typeof MCP_SCOPES)[number];
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const MAX_TOKENS_PER_USER = 20;
 const TOKEN_PREFIX = 'cps_';
+const CLIPPINGS_CAP = 5000;
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -31,7 +33,9 @@ export function mcpTokenRoutes(db: DB): Hono<AppEnv> {
     return c.json({ scopes: MCP_SCOPES, items: rows.map((r) => ({ ...r, scopes: r.scopes.split(' ') })) });
   });
 
-  app.post('/mcp/tokens', async (c) => {
+  app.post('/mcp/tokens', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
+    // A form can't send JSON across sites, so this also stops a page from making tokens with the session cookie.
+    if (!c.req.header('content-type')?.startsWith('application/json')) return c.json({ message: 'Send JSON.' }, 415);
     const userId = c.get('user').id;
     let body: { name?: unknown; scopes?: unknown } = {};
     try { body = (await c.req.json()) ?? {}; } catch { /* defaults below */ }
@@ -96,7 +100,7 @@ function bookSummary(b: ProgressItem) {
 async function* books(api: Api, cursor?: string): AsyncGenerator<ProgressItem> {
   let next: string | null | undefined = cursor;
   do {
-    const page = await api(`/progress?limit=200${next ? `&cursor=${encodeURIComponent(next)}` : ''}`);
+    const page = await api(`/progress?limit=500&include_history=1${next ? `&cursor=${encodeURIComponent(next)}` : ''}`);
     if (!page) throw new ToolError('Invalid cursor.');
     for (const item of page.items as ProgressItem[]) yield item;
     next = page.next as string | null;
@@ -114,8 +118,10 @@ async function library(api: Api): Promise<ProgressItem[]> {
 
 /** Books for a title, author or document id. An exact title beats a partial match. */
 function findBooks(all: ProgressItem[], query: string): ProgressItem[] {
-  const q = query.trim().toLowerCase();
-  if (/^[0-9a-f]{32}$/.test(q)) return all.filter((b) => b.document === q || b.aliases?.includes(q));
+  const id = query.trim();
+  const byId = all.filter((b) => b.document === id || b.aliases?.includes(id));
+  if (byId.length) return byId;
+  const q = id.toLowerCase();
   const exact = all.filter((b) => titleOf(b)?.toLowerCase() === q);
   return exact.length ? exact : all.filter((b) => matchesText(b, q));
 }
@@ -198,13 +204,17 @@ const TOOLS: Record<string, Tool> = {
     description: 'One book with its details, progress and reading history. Give a title, an author or a document id. When several books match, the candidates are returned instead.',
     inputSchema: {
       type: 'object',
-      properties: { book: { type: 'string', description: 'Title, author or document id' } },
+      properties: {
+        book: { type: 'string', description: 'Title, author or document id' },
+        tz_offset_minutes: { type: 'integer', minimum: -840, maximum: 840, description: "The user's UTC offset in minutes as JavaScript getTimezoneOffset() gives it, e.g. -60 for Berlin in winter. Decides where a day starts. Pass it whenever the user's time zone is known; without it days are counted in UTC." },
+      },
       required: ['book'],
       additionalProperties: false,
     },
     run: async (api, args) => {
       const query = str(args, 'book');
       if (!query) throw new ToolError('book is required.');
+      const tz = int(args, 'tz_offset_minutes', 0, -840, 840);
       const matches = findBooks(await library(api), query);
       if (matches.length === 0) return { found: false, message: `No book matches "${query}".` };
       if (matches.length > 1) {
@@ -217,8 +227,8 @@ const TOOLS: Record<string, Tool> = {
       }
       const b = matches[0];
       const [about, activity] = await Promise.all([
-        api(`/documents/${b.document}/about`),
-        api(`/stats/books/${b.document}/activity?tz=0`),
+        api(`/documents/${encodeURIComponent(b.document)}/about`),
+        api(`/stats/books/${encodeURIComponent(b.document)}/activity?tz=${tz}`),
       ]);
       const days = (activity?.days as { seconds?: number }[] | undefined) ?? [];
       return {
@@ -286,7 +296,13 @@ const TOOLS: Record<string, Tool> = {
           created_at: iso(h.created_at),
         };
       });
-      return { highlights: page, total: hits.length, next_offset: offset + limit < hits.length ? offset + limit : null };
+      return {
+        highlights: page,
+        total: hits.length,
+        next_offset: offset + limit < hits.length ? offset + limit : null,
+        // GET /clippings returns the newest 5000; older highlights were not searched.
+        ...(clippings.length >= CLIPPINGS_CAP ? { searched_newest_only: CLIPPINGS_CAP } : {}),
+      };
     },
   },
 
@@ -306,10 +322,14 @@ const TOOLS: Record<string, Tool> = {
       const days = { '7d': 7, '30d': 30, '365d': 365 }[range];
       if (!days) throw new ToolError('range must be 7d, 30d or 365d.');
       const tz = int(args, 'tz_offset_minutes', 0, -840, 840);
-      const [overview, activity] = await Promise.all([
+      const [overview, activity, counts, all] = await Promise.all([
         api(`/stats/overview?days=${days}&tz=${tz}`),
         api(`/stats/activity?tz=${tz}`),
+        api('/account/crosspaper-counts'),
+        library(api),
       ]);
+      // Finished counts leave out CrossPaper editions unless the user opted in, as the Stats page does.
+      const excluded = new Set(counts?.include_finished ? [] : all.filter(isCrossPaperEdition).map((b) => b.document));
       if (!overview || !activity) throw new ToolError('Statistics are not available right now.');
       const anchor = overview.anchor_day as number;
       const dayString = (n: number) => new Date(Date.UTC(2000, 0, 1 + n)).toISOString().slice(0, 10);
@@ -319,8 +339,8 @@ const TOOLS: Record<string, Tool> = {
       for (let n = 0; n < days; n++) if ((bits[n >> 3] ?? 0) & (1 << (n & 7))) readingDays++;
       const inRange = ((activity.days ?? []) as { day: string; pages: number }[]).filter((d) => d.day >= from);
       const fromSeconds = Date.parse(`${from}T00:00:00Z`) / 1000 + tz * 60;
-      const finished = ((activity.books ?? []) as { finished_at: number | null }[])
-        .filter((b) => b.finished_at && b.finished_at >= fromSeconds).length;
+      const finished = ((activity.books ?? []) as { document: string; finished_at: number | null }[])
+        .filter((b) => b.finished_at && b.finished_at >= fromSeconds && !excluded.has(b.document)).length;
       return {
         range,
         from,

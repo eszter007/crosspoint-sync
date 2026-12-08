@@ -194,6 +194,44 @@ describe('MCP endpoint', () => {
     expect(stats).toMatchObject({ range: '30d', reading_days: 1, books_finished: 1 });
   });
 
+  it('finds books by an opaque document id and books with only history', async () => {
+    const { app, alice } = await setup();
+    await addBook(app, alice.headers, 'My-Book.v2', 'Opaque', 'Someone', 0.3);
+    const meta = await app.request('/api/v1/documents', {
+      method: 'PUT', headers: alice.headers, body: JSON.stringify({ items: [{ document: 'dddddddddddddddddddddddddddddddd', title: 'Only History', authors: 'Old Reader' }] }),
+    });
+    expect(meta.status).toBe(200);
+    const status = await app.request('/api/v1/documents/dddddddddddddddddddddddddddddddd/status', {
+      method: 'PUT', headers: alice.headers, body: JSON.stringify({ status: 'finished' }),
+    });
+    expect(status.status).toBe(200);
+    const { token } = await newToken(app, alice.headers);
+    expect((await call(app, token, 'get_book', { book: 'My-Book.v2' })).structuredContent).toMatchObject({ found: true, book: { title: 'Opaque' } });
+    const finished = (await call(app, token, 'list_books', { status: 'finished' })).structuredContent.books;
+    expect(finished.map((b: { title: string }) => b.title)).toContain('Only History');
+  });
+
+  it('refuses an oversized token request', async () => {
+    const { app, alice } = await setup();
+    const res = await app.request('/api/v1/mcp/tokens', { method: 'POST', headers: alice.headers, body: JSON.stringify({ name: 'x'.repeat(10_000) }) });
+    expect(res.status).toBe(413);
+  });
+
+  it('leaves CrossPaper editions out of finished books, like the Stats page', async () => {
+    const { app, alice } = await setup();
+    await addBook(app, alice.headers, 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 'CrossPaper Dec 7 2026', 'CrossPaper', 1);
+    const { token } = await newToken(app, alice.headers);
+    expect((await call(app, token, 'get_reading_stats')).structuredContent.books_finished).toBe(1);
+  });
+
+  it('makes tokens only from a JSON request', async () => {
+    const { app, alice } = await setup();
+    const res = await app.request('/api/v1/mcp/tokens', {
+      method: 'POST', headers: { ...alice.headers, 'content-type': 'text/plain' }, body: '{}',
+    });
+    expect(res.status).toBe(415);
+  });
+
   it('pages through the library without skipping or repeating a book', async () => {
     const { app, alice } = await setup();
     const { token } = await newToken(app, alice.headers);

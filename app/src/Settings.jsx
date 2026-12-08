@@ -1311,7 +1311,11 @@ function McpTokens({ session, sub, note }) {
   const [name, setName] = useState('')
   const [created, setCreated] = useState(null)
   const [busy, setBusy] = useState(false)
-  const load = () => api.mcpTokens(session).then((r) => setItems(r.items), () => setItems(null))
+  // Only a missing endpoint (MCP off) hides the section; other failures keep what is shown.
+  const load = () => api.mcpTokens(session).then((r) => setItems(r.items), (e) => {
+    if (e.status === 404) setItems(null)
+    else notify({ error: true, title: "Couldn't load tokens", detail: e.message })
+  })
   useEffect(() => { load() }, [session]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!items) return null
   const run = async (work) => {
