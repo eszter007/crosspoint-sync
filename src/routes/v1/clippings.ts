@@ -45,17 +45,20 @@ function uint(v: unknown, fallback?: number): number | undefined {
   return undefined;
 }
 
+/** How many clippings GET /clippings returns, newest first. */
+export const CLIPPINGS_LIMIT = 5000;
+
 export function clippingRoutes(db: DB): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  // Every live clipping across all books, newest first: the app's clippings hub.
+  // Every live clipping across all books, newest first (at most CLIPPINGS_LIMIT): the app's clippings hub.
   app.get('/clippings', (c) => {
     const user = c.get('user');
     const rows = db
       .prepare(
         `${mergedClippingsCte()}
          SELECT document, id, spine_index, paragraph_index, start_offset, chapter_title, text, note, created_at, source_json
-         FROM merged WHERE deleted = 0 ORDER BY created_at DESC, id LIMIT 5000`
+         FROM merged WHERE deleted = 0 ORDER BY created_at DESC, id LIMIT ${CLIPPINGS_LIMIT}`
       )
       .all(user.id) as unknown as (Pick<ClippingRow, 'id' | 'spine_index' | 'paragraph_index' | 'start_offset' | 'chapter_title' | 'text' | 'note' | 'created_at' | 'source_json'> & { document: string })[];
     return c.json({

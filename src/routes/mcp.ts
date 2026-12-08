@@ -4,7 +4,10 @@ import { bodyLimit } from 'hono/body-limit';
 import type { DB } from '../db/db.js';
 import type { AppEnv, AuthedUser } from '../auth/middleware.js';
 import { nowSeconds } from '../models/sync.js';
-import { isCrossPaperEdition } from '../models/crosspaper-counts.js';
+import { excludedCrossPaperDocuments } from '../models/crosspaper-counts.js';
+import { getBit } from '../models/stats.js';
+import { listCursor } from './kosync.js';
+import { CLIPPINGS_LIMIT } from './v1/clippings.js';
 
 /**
  * A read-only Model Context Protocol server (Streamable HTTP, JSON responses only) and the
@@ -18,7 +21,6 @@ type Scope = (typeof MCP_SCOPES)[number];
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const MAX_TOKENS_PER_USER = 20;
 const TOKEN_PREFIX = 'cps_';
-const CLIPPINGS_CAP = 5000;
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -171,7 +173,7 @@ interface Tool {
   scope: Scope;
   description: string;
   inputSchema: Json;
-  run: (api: Api, args: Json) => Promise<Json>;
+  run: (api: Api, args: Json, ctx: { db: DB; userId: number }) => Promise<Json>;
 }
 
 const TOOLS: Record<string, Tool> = {
@@ -202,7 +204,7 @@ const TOOLS: Record<string, Tool> = {
         found.push(b);
       }
       const last = found[found.length - 1];
-      return { books: found.map(bookSummary), next_cursor: more && last ? `${last.timestamp}:${last.document}` : null };
+      return { books: found.map(bookSummary), next_cursor: more && last ? listCursor({ updated_at: last.timestamp, document: last.document }) : null };
     },
   },
 
@@ -332,7 +334,7 @@ const TOOLS: Record<string, Tool> = {
         total: hits.length,
         next_offset: offset + limit < hits.length ? offset + limit : null,
         // GET /clippings returns the newest 5000; older highlights were not searched.
-        ...(clippings.length >= CLIPPINGS_CAP ? { searched_newest_only: CLIPPINGS_CAP } : {}),
+        ...(clippings.length >= CLIPPINGS_LIMIT ? { searched_newest_only: CLIPPINGS_LIMIT } : {}),
       };
     },
   },
@@ -348,26 +350,25 @@ const TOOLS: Record<string, Tool> = {
       },
       additionalProperties: false,
     },
-    run: async (api, args) => {
+    run: async (api, args, { db, userId }) => {
       const range = str(args, 'range') ?? '30d';
       const days = { '7d': 7, '30d': 30, '365d': 365 }[range];
       if (!days) throw new ToolError('range must be 7d, 30d or 365d.');
       const tz = tzOffset(args);
-      const [overview, activity, counts, all] = await Promise.all([
+      const [overview, activity, all] = await Promise.all([
         api(`/stats/overview?days=${days}&tz=${tz}`),
         api(`/stats/activity?tz=${tz}`),
-        api('/account/crosspaper-counts'),
         library(api),
       ]);
-      // Finished counts leave out CrossPaper editions unless the user opted in, as the Stats page does.
-      const excluded = new Set(counts?.include_finished ? [] : all.filter(isCrossPaperEdition).map((b) => b.document));
+      // The Stats page's rule: CrossPaper editions are not finished books unless the user opted in.
+      const excluded = excludedCrossPaperDocuments(db, userId);
       if (!overview || !activity) throw new ToolError('Statistics are not available right now.');
       const anchor = overview.anchor_day as number;
       const dayString = (n: number) => new Date(Date.UTC(2000, 0, 1 + n)).toISOString().slice(0, 10);
       const from = dayString(anchor - days + 1);
       const bits = Buffer.from((overview.history_b64 as string) ?? '', 'base64');
       let readingDays = 0;
-      for (let n = 0; n < days; n++) if ((bits[n >> 3] ?? 0) & (1 << (n & 7))) readingDays++;
+      for (let n = 0; n < days; n++) if (getBit(bits, n)) readingDays++;
       const inRange = ((activity.days ?? []) as { day: string; pages: number }[]).filter((d) => d.day >= from);
       const fromSeconds = Date.parse(`${from}T00:00:00Z`) / 1000 + tz * 60;
       const byDocument = new Map(all.map((b) => [b.document, b]));
@@ -478,7 +479,7 @@ export function mcpRoutes(db: DB, v1: Hono<AppEnv>, version: string): Hono<AppEn
         try {
           const args = params.arguments;
           if (args !== undefined && (typeof args !== 'object' || args === null || Array.isArray(args))) throw new ToolError('arguments must be an object.');
-          return c.json(rpcResult(id, toolText(await tool.run(api, (args ?? {}) as Json))));
+          return c.json(rpcResult(id, toolText(await tool.run(api, (args ?? {}) as Json, { db, userId: user.id }))));
         } catch (e) {
           if (e instanceof ToolError) return c.json(rpcResult(id, toolText({ error: e.message }, true)));
           console.error(JSON.stringify({ msg: 'mcp tool failed', tool: name, error: (e as Error).name }));

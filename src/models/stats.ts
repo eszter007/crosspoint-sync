@@ -148,7 +148,7 @@ export function parseBookStats(raw: unknown): BookStatsSnapshot | null {
   };
 }
 
-function getBit(buf: Buffer, bit: number): boolean {
+export function getBit(buf: Buffer, bit: number): boolean {
   const byte = bit >> 3;
   if (byte >= buf.length) return false;
   return (buf[byte] & (1 << (bit & 7))) !== 0;
