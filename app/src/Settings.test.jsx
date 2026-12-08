@@ -242,7 +242,13 @@ it('hides MCP tokens when the server has MCP off, and shows a new token once', a
   fireEvent.click(screen.getByRole('button', { name: 'Create token' }))
   expect(await screen.findByText('cps_secret')).toBeTruthy()
   expect(api.newMcpToken).toHaveBeenCalledWith(expect.anything(), 'Muse')
-  expect(await screen.findByRole('button', { name: 'Revoke Muse' })).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: 'Revoke Muse' }))
+  expect(api.revokeMcpToken).not.toHaveBeenCalled()
+  api.revokeMcpToken.mockResolvedValue({ revoked: true })
+  api.mcpTokens.mockResolvedValue({ items: [] })
+  fireEvent.click(await screen.findByRole('button', { name: 'Revoke token' }))
+  await waitFor(() => expect(api.revokeMcpToken).toHaveBeenCalledWith(expect.anything(), 3))
+  await waitFor(() => expect(screen.queryByText('cps_secret')).toBeNull())
 })
 
 it('toggles Show books without metadata on this device', async () => {

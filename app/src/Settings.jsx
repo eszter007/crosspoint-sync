@@ -1310,6 +1310,7 @@ function McpTokens({ session, sub, note }) {
   const [items, setItems] = useState()
   const [name, setName] = useState('')
   const [created, setCreated] = useState(null)
+  const [revoking, setRevoking] = useState(null)
   const [busy, setBusy] = useState(false)
   // Only a missing endpoint (MCP off) hides the section; other failures keep what is shown.
   const load = () => api.mcpTokens(session).then((r) => setItems(r.items), (e) => {
@@ -1354,7 +1355,7 @@ function McpTokens({ session, sub, note }) {
               <p className="truncate text-sm font-medium text-stone-800">{t.name}</p>
               <p className="truncate text-xs text-stone-500">{t.last_used_at ? `Last used ${new Date(t.last_used_at * 1000).toLocaleDateString()}` : 'Not used yet'}</p>
             </div>
-            <button type="button" disabled={busy} aria-label={`Revoke ${t.name}`} onClick={() => run(async () => { await api.revokeMcpToken(session, t.id); if (created?.id === t.id) setCreated(null) })} className="grid size-11 shrink-0 place-items-center rounded-full text-stone-500 active:bg-stone-100 disabled:opacity-50">
+            <button type="button" disabled={busy} aria-label={`Revoke ${t.name}`} onClick={() => setRevoking(t)} className="grid size-11 shrink-0 place-items-center rounded-full text-stone-500 active:bg-stone-100 disabled:opacity-50">
               <Trash2 className="size-4" />
             </button>
           </div>
@@ -1366,6 +1367,24 @@ function McpTokens({ session, sub, note }) {
           </button>
         </form>
       </Card>
+      {revoking && (
+        <ActionSheet
+          title={`Revoke ${revoking.name}?`}
+          actionLabel="Revoke token"
+          pendingLabel="Revoking…"
+          danger
+          onClose={() => setRevoking(null)}
+          onConfirm={async () => {
+            await run(async () => {
+              await api.revokeMcpToken(session, revoking.id)
+              if (created?.id === revoking.id) setCreated(null)
+            })
+            setRevoking(null)
+          }}
+        >
+          Assistants using this token stop working. You can&apos;t undo this.
+        </ActionSheet>
+      )}
       <p className={note}>Lets an AI assistant read your books, highlights and reading stats. It can&apos;t change anything. Server address: <span className="font-mono break-all">{session.server}/mcp</span></p>
     </>
   )
