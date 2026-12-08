@@ -1109,7 +1109,7 @@ Tokens:
 - `GET /api/v1/mcp/tokens` lists active tokens with `name`, `scopes`, `created_at` and `last_used_at`.
 - `DELETE /api/v1/mcp/tokens/{id}` revokes one. Calls with it fail straight away.
 
-At most 20 active tokens per account. Deleting the account deletes its tokens.
+At most 20 active tokens per account. Deleting the account deletes its tokens; clearing its reading data keeps them.
 
 | Tool | Scope | What it returns |
 |------|-------|-----------------|

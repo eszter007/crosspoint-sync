@@ -106,6 +106,16 @@ describe('MCP endpoint', () => {
     expect((await rpc(app, token, 'ping')).status).toBe(200);
   });
 
+  it('keeps tokens when reading data is cleared and deletes them with the account', async () => {
+    const { app, db, alice } = await setup();
+    const { token } = await newToken(app, alice.headers);
+    expect((await app.request('/api/v1/account/data', { method: 'DELETE', headers: alice.headers })).status).toBe(200);
+    expect((await rpc(app, token, 'ping')).status).toBe(200);
+    expect((await app.request('/api/v1/account', { method: 'DELETE', headers: alice.headers })).status).toBe(200);
+    expect((await rpc(app, token, 'ping')).status).toBe(401);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM mcp_tokens').get()).toEqual({ n: 0 });
+  });
+
   it('answers initialize and lists five read-only tools', async () => {
     const { app, alice } = await setup();
     const { token } = await newToken(app, alice.headers);

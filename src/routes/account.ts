@@ -28,7 +28,6 @@ export function deleteKosyncUserData(db: DB, userId: number, username: string, {
       'news_articles',
       'news_feeds',
       'opds_sources',
-      'mcp_tokens',
       'bookorbit_session_destination',
       'reading_sessions',
       'reader_history_pages',
@@ -53,7 +52,11 @@ export function deleteKosyncUserData(db: DB, userId: number, username: string, {
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
     }
-    if (!keepUser) db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    if (!keepUser) {
+      // Logins, not reading data: they go only with the account.
+      db.prepare('DELETE FROM mcp_tokens WHERE user_id = ?').run(userId);
+      db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    }
   });
   revokeSoon(links, userId);
   invalidateAuthCache(username);

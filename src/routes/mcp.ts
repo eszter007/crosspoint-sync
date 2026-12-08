@@ -297,7 +297,7 @@ const TOOLS: Record<string, Tool> = {
       type: 'object',
       properties: {
         range: { type: 'string', enum: ['7d', '30d', '365d'], default: '30d' },
-        tz_offset_minutes: { type: 'integer', minimum: -840, maximum: 840, description: 'As JavaScript getTimezoneOffset() gives it; decides where a day starts. Default 0 (UTC).' },
+        tz_offset_minutes: { type: 'integer', minimum: -840, maximum: 840, description: "The user's UTC offset in minutes as JavaScript getTimezoneOffset() gives it, e.g. -60 for Berlin in winter. Decides where a day starts. Pass it whenever the user's time zone is known; without it days are counted in UTC." },
       },
       additionalProperties: false,
     },
