@@ -115,9 +115,9 @@ function deviceIdFrom(o: Record<string, unknown>): string | null {
 export function statsRoutes(db: DB, http?: HttpTransport): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  async function activityFor(userId: number, tz: number) {
+  async function activityFor(userId: number, tz: number, lookUp = true) {
     // Books never looked up yet get their page count now (bounded per request).
-    const pending = db
+    const pending = !lookUp ? [] : db
       .prepare(
         `SELECT document FROM documents WHERE user_id = ? AND (title IS NOT NULL OR filename IS NOT NULL)
            AND cover_checked_at IS NULL LIMIT ?`
@@ -481,7 +481,7 @@ export function statsRoutes(db: DB, http?: HttpTransport): Hono<AppEnv> {
 
   // Pages/books activity from the progress history (print pages), for readers
   // that don't send stats. ?tz= is the client's Date#getTimezoneOffset().
-  app.get('/stats/activity', async (c) => c.json(await activityFor(c.get('user').id, tzFrom(c.req.query('tz')))));
+  app.get('/stats/activity', async (c) => c.json(await activityFor(c.get('user').id, tzFrom(c.req.query('tz')), !c.env?.mcpUser)));
 
   // One book's activity across every device and merged copy: dates, and per day its syncs, print pages and
   // recorded seconds (see bookActivity). Any hash the book is known by works. ?tz= as above.
@@ -535,7 +535,7 @@ export function statsRoutes(db: DB, http?: HttpTransport): Hono<AppEnv> {
     ) {
       return kosyncError(c, 403, 2003, 'Invalid request');
     }
-    const activity = await activityFor(user.id, tz);
+    const activity = await activityFor(user.id, tz, !c.env?.mcpUser);
     const day = (t: number) => Math.floor(t / 86400000) - EPOCH_DAY; // days since 2000-01-01
     const today = day(Date.now() - tz * 60000);
     const year = new Date(Date.now() - tz * 60000).getUTCFullYear();

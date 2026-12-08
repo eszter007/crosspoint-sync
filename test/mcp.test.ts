@@ -197,6 +197,24 @@ describe('MCP endpoint', () => {
     expect((await call(app, token, 'list_books', { cursor: 'nonsense' })).isError).toBe(true);
   });
 
+  it('changes nothing in the database, even for a book idle long enough to auto-pause', async () => {
+    const { app, db, alice } = await setup();
+    // Read once in 2020: GET /progress would auto-pause it.
+    const old = await app.request('/api/v1/progress', {
+      method: 'PUT', headers: alice.headers,
+      body: JSON.stringify({ document: 'cccccccccccccccccccccccccccccccc', progress: '/p', percentage: 0.3, device: 'CrossPoint', device_id: 'DEV1', timestamp: 1580000000 }),
+    });
+    expect(old.status).toBe(200);
+    const { token } = await newToken(app, alice.headers);
+    const snapshot = () => JSON.stringify(['documents', 'progress', 'progress_log', 'clippings'].map((t) => db.prepare(`SELECT * FROM ${t}`).all()));
+    const before = snapshot();
+    for (const name of ['list_books', 'get_currently_reading', 'search_highlights', 'get_reading_stats']) await call(app, token, name);
+    await call(app, token, 'get_book', { book: 'Foundryside' });
+    expect(snapshot()).toBe(before);
+    const idle = (await call(app, token, 'list_books', { query: 'cccc' })).structuredContent.books;
+    expect(idle.map((b: { status: string }) => b.status)).not.toContain('paused');
+  });
+
   it('logs no highlight text or token', async () => {
     const lines: string[] = [];
     for (const level of ['log', 'warn', 'error', 'info'] as const) {

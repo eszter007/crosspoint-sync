@@ -90,8 +90,8 @@ export function progressRoutes(db: DB, refreshProgress: ProgressRefresh = async 
     const user = c.get('user');
     const cursor = parseListCursor(c.req.query('cursor'));
     if (cursor === null) return kosyncError(c, 403, 2003, 'Invalid request');
-    if (!cursor) {
-      // Once per listing, not per page.
+    // Once per listing, not per page. MCP reads (c.env.mcpUser) change nothing.
+    if (!cursor && !c.env?.mcpUser) {
       enrichSoon(db, user.id); // Hardcover details for new books, in the background
       autoPause(db, { userId: user.id });
     }
